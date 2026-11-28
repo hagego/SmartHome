@@ -55,8 +55,8 @@ LOG_MODULE_REGISTER(bthome_ext, LOG_LEVEL_INF);
  * Timing-Konstanten
  * ═══════════════════════════════════════════════════════════════════════════ */
 
-/** Keep-Alive-Intervall: alle 5 Minuten ein Paket senden. */
-#define SEND_INTERVAL_MS      300000U
+/** Keep-Alive-Intervall: alle 2 Minuten ein Paket senden. */
+#define SEND_INTERVAL_MS      120000U
 
 /** Messung alle N Sendezyklen: ADC + Chip-Temperatur aktualisieren.
  * N MUSS eine Zweierpotenz (2^n) sein – die Prüfung nutzt eine AND-Maske
@@ -383,10 +383,6 @@ static int16_t measure_chip_temp_cdegc(void)
  * ═══════════════════════════════════════════════════════════════════════════ */
 static void do_measure(void)
 {
-#if HAS_LED_MEAS
-	gpio_pin_set_dt(&led_meas, 1);
-#endif
-
 	int16_t  temp_bme280_cdegc, hum_bme280_centi; 
 	measure_bme280(&temp_bme280_cdegc, &hum_bme280_centi);
 	cache.temp_bme280_cdegc = temp_bme280_cdegc;
@@ -398,27 +394,16 @@ static void do_measure(void)
 	cache.vbus       = (nrf_power_usbregstatus_get(NRF_POWER) &
 			    NRF_POWER_USBREGSTATUS_VBUSDETECT_MASK) != 0;
 
-	LOG_INF("Measure: =%d 0.01°C  vbus=%d",
-		cache.temp_cdegc,(int)cache.vbus);
-
-	/* Mindest-Pulsbreite sicherstellen → sichtbar auf PPK2 */
-#if HAS_LED_MEAS
-	k_msleep(MEASURE_IND_MIN_MS);
-	gpio_pin_set_dt(&led_meas, 0);
-#endif
+	LOG_INF("Measure: =%d 0.01°C  vbus=%d",cache.temp_cdegc,(int)cache.vbus);
 }
 
 static void do_measure_vbat(void)
 {
-
-
 	cache.vbat_mv    = measure_vbat_mv();
 	cache.vbus       = (nrf_power_usbregstatus_get(NRF_POWER) &
 			    NRF_POWER_USBREGSTATUS_VBUSDETECT_MASK) != 0;
 
-	LOG_INF("Measure: vbat=%u mVvbus=%d",
-		cache.vbat_mv, (int)cache.vbus);
-
+	LOG_INF("Measure: vbat=%u mV  vbus=%d",cache.vbat_mv, (int)cache.vbus);
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -470,16 +455,9 @@ static void adv_send_packet(uint8_t type,bool motion, uint8_t id)
 	/* Semaphor auf 0 setzen, bevor wir starten */
 	k_sem_reset(&adv_done_sem);
 
-#if HAS_LED_TX
-	gpio_pin_set_dt(&led_tx, 1);
-#endif
-
 	ret = bt_le_ext_adv_start(ext_adv, &start);
 	if (ret) {
 		LOG_ERR("ext_adv_start: %d", ret);
-#if HAS_LED_TX
-		gpio_pin_set_dt(&led_tx, 0);
-#endif
 		return;
 	}
 
@@ -524,18 +502,6 @@ int main(void)
 	}
 	/* Initial hochohmig → kein Leckstrom */
 	gpio_pin_configure_dt(&vbat_en, GPIO_DISCONNECTED);
-#endif
-
-#if HAS_LED_TX
-	if (gpio_is_ready_dt(&led_tx)) {
-		gpio_pin_configure_dt(&led_tx, GPIO_OUTPUT_INACTIVE);
-	}
-#endif
-
-#if HAS_LED_MEAS
-	if (gpio_is_ready_dt(&led_meas)) {
-		gpio_pin_configure_dt(&led_meas, GPIO_OUTPUT_INACTIVE);
-	}
 #endif
 
 	/* ── ADC initialisieren ─────────────────────────────────────────── */

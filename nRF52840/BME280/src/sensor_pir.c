@@ -3,7 +3,7 @@
 #include <zephyr/drivers/gpio.h>
 #include "sensor_pir.h"
 
-LOG_MODULE_DECLARE(bthome_node, LOG_LEVEL_INF);
+LOG_MODULE_DECLARE(bthome_ext, LOG_LEVEL_INF);
 
 /* Note: DT_ALIAS() converts hyphens to underscores per Zephyr convention,
  * so DT_ALIAS(pir_sensor) correctly resolves the "pir-sensor" alias defined

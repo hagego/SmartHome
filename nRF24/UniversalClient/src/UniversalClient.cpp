@@ -43,7 +43,7 @@
 #include "Configuration.h"
 
 // SW release version
-const uint8_t SW_RELEASE_VERSION = 11;
+const uint8_t SW_RELEASE_VERSION = 12;
 
 // wait time after sending data in microseconds
 const uint16_t POST_SEND_DELAY_US = 10000; // 10ms
@@ -58,10 +58,8 @@ const uint32_t MIN_BATTERY_REPORT_INTERVAL = 86400;  // seconds, 1 day
 uint32_t       lastBatteryReportTime       = 0;      // timestamp in s of last battery voltage report
 
 // report configuration data after each nth battery measurement
-#ifndef ENV_SENSOR
-const uint8_t REPORT_CONFIGURATION_INTERVAL = 5; // change as needed
 uint8_t       batteryMeasurementCount = 0;
-#endif // ENV_SENSOR
+const uint8_t REPORT_CONFIGURATION_INTERVAL = 5; // change as needed
 
 // resistive divider for battery voltage measurement
 #ifdef BOARD_REV_1_3
@@ -431,13 +429,11 @@ void loop() {
         lastBatteryReportTime = 0; // reset battery report timer
 
         // check if it's time to report configuration
-        #ifndef ENV_SENSOR
         batteryMeasurementCount++;
         if(batteryMeasurementCount >= REPORT_CONFIGURATION_INTERVAL) {
           reportConfiguration();
           batteryMeasurementCount = 0;
         }
-        #endif // ENV_SENSOR
       } 
     }
 

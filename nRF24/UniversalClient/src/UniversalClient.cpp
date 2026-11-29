@@ -540,9 +540,8 @@ void loop() {
 
           // command to set nRF24 TX power level: "W:<value>" where <value> is 0-3
           if(text[1]=='W') {
-            uint8_t txPowerLevel = (uint8_t)parameter;
-            if(txPowerLevel <= 3) {
-              config.setTxPowerLevel(txPowerLevel);
+            if(parameter <= 3) {
+              config.setTxPowerLevel((uint8_t)parameter);
               radio.setPALevel((rf24_pa_dbm_e)config.getTxPowerLevel());
             }
           }
@@ -968,11 +967,6 @@ void reportConfiguration() {
   // radio.write( payload,sizeof(payload) );
   // delayMicroseconds(POST_SEND_DELAY_US);
 
-  // send SW version
-  payload[1] = 'r';
-  utoa(SW_RELEASE_VERSION, payload+3, 10);
-  radio.write( payload,sizeof(payload) );
-  delayMicroseconds(POST_SEND_DELAY_US);
 
   // send timeout setting
   payload[1] = 't';
@@ -986,12 +980,22 @@ void reportConfiguration() {
   radio.write( payload,sizeof(payload) );
   delayMicroseconds(POST_SEND_DELAY_US);
 
+  // send SW version
+  payload[1] = 'r';
+  payload[3] = '0' + SW_RELEASE_VERSION/10;
+  payload[4] = '0' + SW_RELEASE_VERSION%10;
+  payload[5] = 0;
+  radio.write( payload,sizeof(payload) );
+  delayMicroseconds(POST_SEND_DELAY_US);
+
   // send address byte
   payload[1] = 'a';
   payload[3] = (char)(config.getAddressByte());
   payload[4] = 0;
   radio.write( payload,sizeof(payload) );
   delayMicroseconds(POST_SEND_DELAY_US);
+
+    
 
   // send TX power level
   payload[1] = 'w';

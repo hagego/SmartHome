@@ -28,13 +28,13 @@ static int32_t sensor_value_to_centi(const struct sensor_value *value)
 }
 
 void measure_bme280(int16_t *temp_bme280_cdegc,int16_t *hum_bme280_centi) {
-		struct sensor_value temperature;
+	struct sensor_value temperature;
 	struct sensor_value humidity;
 	int32_t temperature_centi = 0;
 	uint32_t humidity_centi = 0;
 	int ret;
 
-		if (!bme280_dev ) {
+	if (!bme280_dev ) {
 		LOG_WRN("bme280_dev not initialized",0);
 		return;
 	}

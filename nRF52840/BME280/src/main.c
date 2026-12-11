@@ -383,7 +383,9 @@ static int16_t measure_chip_temp_cdegc(void)
  * ═══════════════════════════════════════════════════════════════════════════ */
 static void do_measure(void)
 {
-	int16_t  temp_bme280_cdegc, hum_bme280_centi; 
+	int16_t  temp_bme280_cdegc = 0,
+	        hum_bme280_centi = 0; 
+			
 	measure_bme280(&temp_bme280_cdegc, &hum_bme280_centi);
 	cache.temp_bme280_cdegc = temp_bme280_cdegc;
 	cache.hum_bme280_centi = hum_bme280_centi;

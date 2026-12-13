@@ -84,8 +84,6 @@ BUILD_ASSERT((MEASURE_EVERY_N_SENDS_VBAT & MEASURE_SEND_MASK_VBAT) == 0U,
  * ist. Wird am Ende von do_measure() per k_busy_wait erreicht. */
 #define MEASURE_IND_MIN_MS    20U
 
-/** PIR-Motion-Burst: 5 Pakete mit gleicher Packet-ID. */
-#define MOTION_BURST_COUNT    5U
 
 /* ═══════════════════════════════════════════════════════════════════════════
  * P25Q16H QSPI-Flash Deep Power-Down (GPIO Bit-Bang)
@@ -176,12 +174,10 @@ static const struct adc_channel_cfg vdd_cfg = {
  * gesteuert), ist kein Mutex nötig.
  * ═══════════════════════════════════════════════════════════════════════════ */
 static struct {
-	uint16_t vbat_mv;    /* VBAT in Millivolt (Spannungsteiler × 2) */
-	uint16_t vdd_mv;     /* VDD 3V3-Rail in Millivolt */
-	int16_t  temp_cdegc; /* Chip-Temperatur in 0.01 °C (z. B. 2500 = 25 °C) */
+	uint16_t vbat_mv;           /* VBAT in Millivolt (Spannungsteiler × 2) */
 	int16_t  temp_bme280_cdegc; /* BME280-Temperatur in 0.01 °C */
-	int16_t  hum_bme280_centi; /* BME280-Luftfeuchtigkeit in 0.01 % */
-	bool     vbus;       /* USB VBUS erkannt */
+	int16_t  hum_bme280_centi;  /* BME280-Luftfeuchtigkeit in 0.01 % */
+	bool     vbus;              /* USB VBUS erkannt */
 } cache;
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -201,7 +197,6 @@ static K_SEM_DEFINE(wakeup_sem, 0, 1);
 
 /* Flags: welche Wakeup-Quelle hat den Semaphor gegeben? */
 #define FLAG_SEND_TIMER  BIT(0)  /* 10s Keep-Alive-Timer */
-#define FLAG_PIR         BIT(1)  /* PIR-Interrupt */
 static ATOMIC_DEFINE(wakeup_flags, 2);
 
 /** Zähler der Keep-Alive-Sendezyklen; Messung alle MEASURE_EVERY_N_SENDS. */
@@ -227,29 +222,6 @@ static void ext_adv_sent_cb(struct bt_le_ext_adv *adv,
 static const struct bt_le_ext_adv_cb ext_adv_cb = {
 	.sent = ext_adv_sent_cb,
 };
-
-/* ═══════════════════════════════════════════════════════════════════════════
- * PIR-Interrupt
- * ═══════════════════════════════════════════════════════════════════════════ */
-static struct gpio_callback pir_cb_data;
-
-static void pir_isr(const struct device *dev, struct gpio_callback *cb,
-		    uint32_t pins)
-{
-	ARG_UNUSED(dev);
-	ARG_UNUSED(cb);
-	ARG_UNUSED(pins);
-
-	/* Interrupt sofort disarmen.
-	 * EDGE_TO_ACTIVE fällt nach dem Disarmen sofort zurück auf "armed"
-	 * (weil kein Pending-Event mehr aufläuft). Dennoch disarmen wir
-	 * explizit, um mehrfaches Feuern während des Bursts zu verhindern.
-	 * Wird am Ende des Motion-Burst-Zyklus im Main-Thread wieder aktiviert. */
-	gpio_pin_interrupt_configure_dt(&pir, GPIO_INT_DISABLE);
-
-	atomic_set_bit(wakeup_flags, FLAG_PIR);
-	k_sem_give(&wakeup_sem);
-}
 
 /* ═══════════════════════════════════════════════════════════════════════════
  * 10s Keep-Alive-Timer
@@ -349,61 +321,30 @@ static uint16_t measure_vdd_mv(void)
 	return (mv > 0) ? (uint16_t)mv : 0U;
 }
 
-/**
- * Liest die interne Chip-Temperatur des nRF52840.
- * Der TEMP-Peripheral liefert die Temperatur in 0.25 °C Schritten (Einheit:
- * 1/4 °C) als 32-Bit-Integer.  Konvertierung in 0.01 °C für BThome (0x02).
- *
- * Rückgabe: Temperatur in 0.01 °C (z. B. 2500 = 25.00 °C).
- */
-static int16_t measure_chip_temp_cdegc(void)
-{
-	/* TEMP-Register: 1 LSB = 0.25 °C → × 100 / 4 = × 25 */
-	NRF_TEMP->TASKS_START = 1;
-	while (!NRF_TEMP->EVENTS_DATARDY) {
-		/* busy-wait: typisch < 100 µs */
-	}
-	NRF_TEMP->EVENTS_DATARDY = 0;
-	int32_t raw = (int32_t)NRF_TEMP->TEMP;   /* signed 32-bit, Q7.2 */
-	NRF_TEMP->TASKS_STOP = 1;
-
-	/* raw × 25 = 0.01 °C; Sättigung auf sint16-Grenzen */
-	int32_t cdegc = raw * 25;
-
-	if (cdegc > INT16_MAX) {
-		cdegc = INT16_MAX;
-	} else if (cdegc < INT16_MIN) {
-		cdegc = INT16_MIN;
-	}
-	return (int16_t)cdegc;
-}
 
 /* ═══════════════════════════════════════════════════════════════════════════
  * Messung aller Werte und Aktualisierung des Cache
  * ═══════════════════════════════════════════════════════════════════════════ */
 static void do_measure(void)
 {
-	int16_t  temp_bme280_cdegc = 0,
-	        hum_bme280_centi = 0; 
-			
+	int16_t temp_bme280_cdegc = 0,
+	        hum_bme280_centi  = 0; 
+
 	measure_bme280(&temp_bme280_cdegc, &hum_bme280_centi);
 	cache.temp_bme280_cdegc = temp_bme280_cdegc;
-	cache.hum_bme280_centi = hum_bme280_centi;
+	cache.hum_bme280_centi  = hum_bme280_centi;
 
-	//cache.vbat_mv    = measure_vbat_mv();
-	//cache.vdd_mv     = measure_vdd_mv();
-	cache.temp_cdegc = measure_chip_temp_cdegc();
-	cache.vbus       = (nrf_power_usbregstatus_get(NRF_POWER) &
-			    NRF_POWER_USBREGSTATUS_VBUSDETECT_MASK) != 0;
+	cache.vbus = (nrf_power_usbregstatus_get(NRF_POWER) &
+			      NRF_POWER_USBREGSTATUS_VBUSDETECT_MASK) != 0;
 
-	LOG_INF("Measure: =%d 0.01°C  vbus=%d",cache.temp_cdegc,(int)cache.vbus);
+	LOG_INF("Measure: vbus=%d",(int)cache.vbus);
 }
 
 static void do_measure_vbat(void)
 {
 	cache.vbat_mv    = measure_vbat_mv();
 	cache.vbus       = (nrf_power_usbregstatus_get(NRF_POWER) &
-			    NRF_POWER_USBREGSTATUS_VBUSDETECT_MASK) != 0;
+			    		NRF_POWER_USBREGSTATUS_VBUSDETECT_MASK) != 0;
 
 	LOG_INF("Measure: vbat=%u mV  vbus=%d",cache.vbat_mv, (int)cache.vbus);
 }
@@ -414,7 +355,7 @@ static void do_measure_vbat(void)
  * num_events=1 → Controller sendet genau ein ADV_EXT_IND und schaltet
  * dann automatisch ab.  Der .sent-Callback gibt adv_done_sem frei.
  * ═══════════════════════════════════════════════════════════════════════════ */
-static void adv_send_packet(uint8_t type,bool motion, uint8_t id)
+static void adv_send_packet(uint8_t id)
 {
 	struct bt_le_ext_adv_start_param start = {
 		.timeout    = 0,     /* kein Timeout (num_events begrenzt) */
@@ -423,25 +364,19 @@ static void adv_send_packet(uint8_t type,bool motion, uint8_t id)
 
 	/* BThome-Payload aufbauen */
 	bthome_v2_clear(&bthome);
-	bthome_v2_add_packet_id(&bthome, id);                       /* 0x00 */
-	//bthome_v2_add_temperature(&bthome, cache.temp_cdegc);       /* 0x02 */
-	bthome_v2_add_temperature(&bthome, cache.temp_bme280_cdegc);       /* 0x02 */
-	bthome_v2_add_humidity(&bthome, cache.hum_bme280_centi);           /* 0x04 */
-		bthome_v2_add_voltage(&bthome, cache.vbat_mv);              /* 0x0C */
-	
-	bthome_v2_add_binary(&bthome, BTHOME_OBJ_POWER_BIN,
-			     cache.vbus);                           /* 0x10 */
-	//bthome_v2_add_binary(&bthome, BTHOME_OBJ_MOTION, motion);  /* 0x21 */
+	bthome_v2_add_packet_id(&bthome, id);                            /* 0x00 */
+	bthome_v2_add_temperature(&bthome, cache.temp_bme280_cdegc);     /* 0x02 */
+	bthome_v2_add_humidity(&bthome, cache.hum_bme280_centi);         /* 0x04 */
+	bthome_v2_add_voltage(&bthome, cache.vbat_mv);                   /* 0x0C */
+	bthome_v2_add_binary(&bthome, BTHOME_OBJ_POWER_BIN,cache.vbus);  /* 0x10 */
 	bthome_v2_encode(&bthome);
 
 	/* Service-Data-AD aktualisieren; Flags + Name werden mit jedem
 	 * Paket mitgesendet, da das Set non-scannable ist (kein Scan-Response).
 	 * Payload: 3B Flags + 10B Name + 17B Service Data = 30B ≤ 31B Limit. */
 	struct bt_data ad[3] = {
-		BT_DATA_BYTES(BT_DATA_FLAGS,
-			      BT_LE_AD_GENERAL | BT_LE_AD_NO_BREDR),
-		BT_DATA(BT_DATA_NAME_COMPLETE,
-			CONFIG_BT_DEVICE_NAME,
+		BT_DATA_BYTES(BT_DATA_FLAGS,BT_LE_AD_GENERAL | BT_LE_AD_NO_BREDR),
+		BT_DATA(BT_DATA_NAME_COMPLETE,CONFIG_BT_DEVICE_NAME,
 			sizeof(CONFIG_BT_DEVICE_NAME) - 1),
 		{ 0 },  /* wird von bthome_v2_get_bt_data befüllt */
 	};
@@ -470,11 +405,7 @@ static void adv_send_packet(uint8_t type,bool motion, uint8_t id)
 		LOG_WRN("adv_done timeout – Controller hängt?");
 	}
 
-#if HAS_LED_TX
-	gpio_pin_set_dt(&led_tx, 0);
-#endif
-
-	LOG_INF("ADV sent: motion=%d id=%u", (int)motion, id);
+	LOG_INF("ADV sent: id=%u", id);
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -488,15 +419,6 @@ int main(void)
 
 	/* ── Flash in Deep Power-Down (vor bt_enable) ──────────────────── */
 	flash_deep_power_down();
-
-	/* ── GPIO initialisieren ────────────────────────────────────────── */
-	if (!gpio_is_ready_dt(&pir)) {
-		LOG_ERR("PIR GPIO nicht bereit");
-		return -ENODEV;
-	}
-	gpio_pin_configure_dt(&pir, GPIO_INPUT);
-	gpio_init_callback(&pir_cb_data, pir_isr, BIT(pir.pin));
-	gpio_add_callback_dt(&pir, &pir_cb_data);
 
 #if HAS_VBAT
 	if (!gpio_is_ready_dt(&vbat_en)) {
@@ -558,59 +480,18 @@ int main(void)
 	/* ── Timer starten ──────────────────────────────────────────────── */
 	k_timer_init(&send_timer, send_timer_cb, NULL);
 
-	k_timer_start(&send_timer, K_MSEC(SEND_INTERVAL_MS),
-			       K_MSEC(SEND_INTERVAL_MS));
-
-	/* PIR-Interrupt aktivieren.
-	 * EDGE_TO_ACTIVE: fällt nur auf die steigende Flanke an.
-	 * Dadurch kein sofortiges Wiederfeuern wenn PIR beim Re-Armen noch HIGH ist. */
-	gpio_pin_interrupt_configure_dt(&pir, GPIO_INT_EDGE_TO_ACTIVE);
+	k_timer_start(&send_timer, K_MSEC(SEND_INTERVAL_MS),K_MSEC(SEND_INTERVAL_MS));
 
 	/* Erstes Keep-Alive sofort senden */
-	adv_send_packet(0U,false, pkt_id++);
+	adv_send_packet(pkt_id++);
 
 	/* ══════════════════════════════════════════════════════════════════
 	 * Haupt-Schleife: CPU schläft auf Semaphor, wird von Timer oder ISR
 	 * geweckt.
 	 * ══════════════════════════════════════════════════════════════════ */
-	uint8_t type = 0;
 	while (true) {
 		/* CPU schläft im WFI-Modus bis ein Flag gesetzt wird */
 		k_sem_take(&wakeup_sem, K_FOREVER);
-
-		/* ── PIR-Motion-Burst ─────────────────────────────────────── */
-		if (atomic_test_and_clear_bit(wakeup_flags, FLAG_PIR)) {
-			/*
-			 * 5 Pakete mit GLEICHER pkt_id senden.
-			 * Empfänger-seitige Deduplizierung verhindert mehrfaches
-			 * Auslösen bei Paketen mit identischer ID.
-			 * Die Packet-ID wird während des Bursts NICHT erhöht.
-			 */
-			uint8_t motion_id = pkt_id;  /* einfrieren */
-
-			for (uint8_t i = 0; i < MOTION_BURST_COUNT; i++) pkt_id = (uint8_t)(motion_id + 1U);{
-				adv_send_packet(0U,true, motion_id);
-			}
-
-			/* Nach dem Burst: No-Motion + Packet-ID erhöhen */
-			pkt_id = (uint8_t)(motion_id + 1U);
-			adv_send_packet(0U,false, pkt_id++);
-
-			/* Send-Timer neu starten: nächstes Keep-Alive in genau
-			 * SEND_INTERVAL_MS ab diesem Moment. */
-			k_timer_start(&send_timer,
-				      K_MSEC(SEND_INTERVAL_MS),
-				      K_MSEC(SEND_INTERVAL_MS));
-
-			/* Konsumiere einen eventuell gleichzeitig gesetzten
-			 * SEND_TIMER-Flag, da wir gerade gesendet haben. */
-			atomic_clear_bit(wakeup_flags, FLAG_SEND_TIMER);
-
-			/* PIR-Interrupt wieder scharfstellen (Flanken-getriggert) */
-			gpio_pin_interrupt_configure_dt(&pir,
-							GPIO_INT_EDGE_TO_ACTIVE);
-			continue;
-		}
 
 		/* ── Keep-Alive senden ────────────────────────────────────── */
 		if (atomic_test_and_clear_bit(wakeup_flags, FLAG_SEND_TIMER)) {
@@ -626,13 +507,7 @@ int main(void)
 
 			send_count++;
 
-			type=0;
-			adv_send_packet(type,false, pkt_id++);
-			// if (type == 0) {
-			// 	type = 1;
-			// } else {
-			// 	type = 0;
-			// }
+			adv_send_packet(pkt_id++);
 		}
 	}
 

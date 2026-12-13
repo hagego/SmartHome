@@ -5,6 +5,6 @@
 
 #include <bthome_v2/bthome_v2.h>
 
-void sensor_bme280_update(struct bthome_v2_ctx *ctx);
+void measure_bme280(int16_t *temp_bme280_cdegc,int16_t *hum_bme280_centi);
 
 #endif

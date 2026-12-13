@@ -53,17 +53,14 @@ void measure_bme280(int16_t *temp_bme280_cdegc,int16_t *hum_bme280_centi) {
 	ret = sensor_channel_get(bme280_dev, SENSOR_CHAN_AMBIENT_TEMP, &temperature);
 	if (ret == 0) {
 		temperature_centi = sensor_value_to_centi(&temperature);
-		//bthome_v2_add_temperature(ctx, (int16_t)temperature_centi);
 		if (temp_bme280_cdegc) {
 			*temp_bme280_cdegc = (int16_t)temperature_centi;
 		}	
 	}
 
 	ret = sensor_channel_get(bme280_dev, SENSOR_CHAN_HUMIDITY, &humidity);
-	LOG_INF("BME280 humidity read: ret=%d val1=%d val2=%d", ret, humidity.val1, humidity.val2);
 	if (ret == 0) {
 		humidity_centi = (uint32_t)sensor_value_to_centi(&humidity);
-		//bthome_v2_add_humidity(ctx, (uint16_t)humidity_centi);
 		if (hum_bme280_centi) {
 			*hum_bme280_centi = (int16_t)humidity_centi;
 		}
